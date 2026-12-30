@@ -1,0 +1,24 @@
+name: Check health
+description: Waits until every path answers successfully
+
+inputs:
+  url:
+    description: Address of the component, without a trailing slash
+    required: true
+  paths:
+    description: Paths to request, separated by spaces or lines
+    default: /
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        read -r -d '' -a paths <<< "$PATHS" || true
+        for path in "${paths[@]}"; do
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null "$URL$path" ||
+            { echo "::error::$URL$path did not answer successfully"; exit 1; }
+        done

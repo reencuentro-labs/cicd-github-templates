@@ -1,0 +1,17 @@
+name: Set up Trivy
+description: Installs a pinned Trivy on the runner
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 0.77.0
+        SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+      run: |
+        mkdir -p "$RUNNER_TEMP/trivy"
+        cd "$RUNNER_TEMP/trivy"
+        curl -fsSL --retry 3 -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v$VERSION/trivy_${VERSION}_Linux-64bit.tar.gz"
+        echo "$SHA256  trivy.tar.gz" | sha256sum -c
+        tar -xzf trivy.tar.gz trivy
+        sudo install trivy /usr/local/bin/trivy

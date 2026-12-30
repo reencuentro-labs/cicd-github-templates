@@ -1,0 +1,124 @@
+name: CD Railway and Modal
+
+# Deploys one package to Modal and then to Railway, in a single environment.
+# The caller must grant "actions: read".
+on:
+  workflow_call:
+    inputs:
+      package-name:
+        description: Name of the component
+        type: string
+        required: true
+      commit:
+        description: Full commit to deploy. Empty selects the latest that passed
+        type: string
+        default: ""
+      run-id:
+        description: Run that holds the package. Empty looks for one that passed
+        type: string
+        default: ""
+      pipeline-workflow:
+        description: File name of the component's pipeline, used when run-id is empty
+        type: string
+        default: pipeline.yml
+      url:
+        description: Address of the web, without a trailing slash
+        type: string
+        required: true
+      health-paths:
+        description: Paths that must answer successfully, separated by spaces or lines
+        type: string
+        default: /
+      railway-service:
+        description: Railway service name
+        type: string
+        required: true
+      modal-environment:
+        description: Modal environment, such as main or staging
+        type: string
+        required: true
+      modal-entrypoint:
+        description: Python file that defines the Modal app
+        type: string
+        required: true
+      modal-extra-packages:
+        description: Packages the entrypoint imports, pinned and separated by commas
+        type: string
+        default: ""
+    secrets:
+      RAILWAY_TOKEN:
+        required: true
+      MODAL_TOKEN_ID:
+        required: true
+      MODAL_TOKEN_SECRET:
+        required: true
+
+permissions:
+  actions: read
+
+jobs:
+  # Everything is checked first, so a missing value cannot leave half a deployment.
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ inputs.run-id != '' && inputs.commit || steps.release.outputs.commit }}
+      run-id: ${{ inputs.run-id || steps.release.outputs.run-id }}
+    steps:
+      - name: Check secrets and address
+        shell: bash
+        env:
+          URL: ${{ inputs.url }}
+          READY: ${{ secrets.RAILWAY_TOKEN != '' && secrets.MODAL_TOKEN_ID != '' && secrets.MODAL_TOKEN_SECRET != '' }}
+        run: |
+          [ "$READY" = true ] ||
+            { echo "::error::RAILWAY_TOKEN, MODAL_TOKEN_ID or MODAL_TOKEN_SECRET is empty"; exit 1; }
+          [[ "$URL" =~ ^https://[a-z0-9.-]+$ ]] ||
+            { echo "::error::The address is missing or does not look like https://example.com"; exit 1; }
+      - id: release
+        if: inputs.run-id == ''
+        uses: $/cd/core/select-release
+        with:
+          workflow: ${{ inputs.pipeline-workflow }}
+          commit: ${{ inputs.commit }}
+
+  modal:
+    name: Modal
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: $/cd/core/fetch-package
+        with:
+          name: ${{ inputs.package-name }}
+          commit: ${{ needs.prepare.outputs.commit }}
+          run-id: ${{ needs.prepare.outputs.run-id }}
+      - uses: $/cd/modal
+        with:
+          token-id: ${{ secrets.MODAL_TOKEN_ID }}
+          token-secret: ${{ secrets.MODAL_TOKEN_SECRET }}
+          environment: ${{ inputs.modal-environment }}
+          entrypoint: ${{ inputs.modal-entrypoint }}
+          extra-packages: ${{ inputs.modal-extra-packages }}
+
+  railway:
+    name: Railway
+    needs: [prepare, modal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: $/cd/core/fetch-package
+        with:
+          name: ${{ inputs.package-name }}
+          commit: ${{ needs.prepare.outputs.commit }}
+          run-id: ${{ needs.prepare.outputs.run-id }}
+      - uses: $/cd/railway
+        with:
+          token: ${{ secrets.RAILWAY_TOKEN }}
+          service: ${{ inputs.railway-service }}
+          message: ${{ needs.prepare.outputs.commit }}
+      - uses: $/cd/core/check-health
+        with:
+          url: ${{ inputs.url }}
+          paths: ${{ inputs.health-paths }}

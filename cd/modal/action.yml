@@ -1,0 +1,48 @@
+name: Deploy to Modal
+description: Deploys the app found in ./package. Run cd/core/fetch-package first
+
+inputs:
+  token-id:
+    description: Modal token ID, from a secret
+    required: true
+  token-secret:
+    description: Modal token secret, from a secret
+    required: true
+  environment:
+    description: Modal environment, such as main or staging
+    required: true
+  entrypoint:
+    description: Python file that defines the Modal app
+    required: true
+  extra-packages:
+    description: Packages the entrypoint imports, pinned and separated by commas
+    default: ""
+  python-version:
+    description: Python version that runs the Modal CLI
+    default: "3.13"
+  modal-version:
+    description: Modal CLI version
+    default: 1.7.1
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: 0.14.0
+        enable-cache: false
+    - name: Deploy
+      shell: bash
+      working-directory: package
+      env:
+        MODAL_TOKEN_ID: ${{ inputs.token-id }}
+        MODAL_TOKEN_SECRET: ${{ inputs.token-secret }}
+        MODAL_ENVIRONMENT: ${{ inputs.environment }}
+        MODAL_VERSION: ${{ inputs.modal-version }}
+        PYTHON_VERSION: ${{ inputs.python-version }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+        ENTRYPOINT: ${{ inputs.entrypoint }}
+      run: |
+        extra=()
+        [ -z "$EXTRA_PACKAGES" ] || extra=(--with "$EXTRA_PACKAGES")
+        uvx --python "$PYTHON_VERSION" "${extra[@]}" "modal@$MODAL_VERSION" deploy "$ENTRYPOINT"

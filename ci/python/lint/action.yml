@@ -1,0 +1,38 @@
+name: Python lint
+description: Ruff, including its security rules, for components managed with uv
+
+inputs:
+  working-directory:
+    description: Folder that holds pyproject.toml and uv.lock
+    default: .
+  security-paths:
+    description: Paths checked with the Ruff security rules. Empty skips the check
+    default: src
+  security-args:
+    description: Extra Ruff arguments for the security check, such as ignores
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: 0.14.0
+    - name: Ruff
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: uv run --frozen --only-group dev ruff check .
+    - name: Ruff security rules
+      if: ${{ !cancelled() && inputs.security-paths != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PATHS: ${{ inputs.security-paths }}
+        ARGS: ${{ inputs.security-args }}
+      run: |
+        read -r -d '' -a paths <<< "$PATHS" || true
+        read -r -d '' -a args <<< "$ARGS" || true
+        uv run --frozen --only-group dev ruff check --select S "${args[@]}" "${paths[@]}"

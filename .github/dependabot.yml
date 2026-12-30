@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /ci/**/*
+      - /cd/**/*
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /tests/fixtures/python-app
+    schedule:
+      interval: monthly
+  - package-ecosystem: uv
+    directory: /tests/fixtures/python-app
+    schedule:
+      interval: monthly

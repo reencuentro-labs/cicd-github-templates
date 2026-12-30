@@ -1,0 +1,42 @@
+name: Select release
+description: Finds a commit whose pipeline passed. The job needs "actions - read"
+
+inputs:
+  workflow:
+    description: File name of the component's pipeline, such as pipeline.yml
+    required: true
+  branch:
+    description: Branch releases come from
+    default: main
+  commit:
+    description: Full commit to deploy. Empty selects the latest that passed
+    default: ""
+
+outputs:
+  commit:
+    description: Selected commit
+    value: ${{ steps.select.outputs.commit }}
+  run-id:
+    description: Run that holds the package
+    value: ${{ steps.select.outputs.run-id }}
+
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW: ${{ inputs.workflow }}
+        BRANCH: ${{ inputs.branch }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        [[ -z "$COMMIT" || "$COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+          { echo "::error::The commit must be the full 40-character SHA"; exit 1; }
+        filters=(-f "branch=$BRANCH" -f event=push -f status=success -f per_page=1)
+        [ -z "$COMMIT" ] || filters+=(-f "head_sha=$COMMIT")
+        selected=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/runs" "${filters[@]}" \
+          --jq '.workflow_runs[0] // empty | "\(.id) \(.head_sha)"')
+        [ -n "$selected" ] || { echo "::error::No matching pipeline passed on $BRANCH"; exit 1; }
+        read -r run commit <<< "$selected"
+        printf 'run-id=%s\ncommit=%s\n' "$run" "$commit" >> "$GITHUB_OUTPUT"

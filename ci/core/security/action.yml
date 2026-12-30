@@ -1,0 +1,45 @@
+name: Security
+description: Checks every component runs - leaked secrets, dependencies, misconfigurations and workflows
+
+inputs:
+  severity:
+    description: Trivy severities that fail the build
+    default: HIGH,CRITICAL
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: 0.14.0
+        enable-cache: false
+    - uses: $/ci/core/setup-trivy
+    - name: Install Gitleaks
+      shell: bash
+      env:
+        VERSION: 8.30.1
+        SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      run: |
+        mkdir -p "$RUNNER_TEMP/gitleaks"
+        cd "$RUNNER_TEMP/gitleaks"
+        curl -fsSL --retry 3 -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+        echo "$SHA256  gitleaks.tar.gz" | sha256sum -c
+        tar -xzf gitleaks.tar.gz gitleaks
+        sudo install gitleaks /usr/local/bin/gitleaks
+    - name: Secrets in the whole history
+      shell: bash
+      run: gitleaks git . --redact --no-banner
+    - name: Vulnerable dependencies and misconfigurations
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        SEVERITY: ${{ inputs.severity }}
+      run: trivy fs --scanners vuln,misconfig --severity "$SEVERITY" --ignore-unfixed --exit-code 1 .
+    - name: Workflow security
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: uvx zizmor==1.33.1 --offline --min-severity high .

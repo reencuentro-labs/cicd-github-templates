@@ -1,0 +1,55 @@
+name: Docker image
+description: Builds the image from the package, starts it, checks its health and scans it
+
+inputs:
+  package-name:
+    description: Name given to ci/core/package
+    required: true
+  health-paths:
+    description: Paths that must answer successfully, separated by spaces or lines
+    default: /
+  port:
+    description: Port the container listens on, also passed to it as PORT
+    default: "8080"
+  env:
+    description: Non-secret environment variables for the container, one KEY=VALUE per line
+    default: ""
+  severity:
+    description: Trivy severities that fail the build
+    default: HIGH,CRITICAL
+
+runs:
+  using: composite
+  steps:
+    - uses: $/cd/core/fetch-package
+      with:
+        name: ${{ inputs.package-name }}
+        commit: ${{ github.sha }}
+        run-id: ${{ github.run_id }}
+    - name: Build
+      shell: bash
+      run: docker build -t component:candidate package
+    - name: Start
+      shell: bash
+      env:
+        PORT: ${{ inputs.port }}
+        CONTAINER_ENV: ${{ inputs.env }}
+      run: |
+        printf '%s\n' "$CONTAINER_ENV" > "$RUNNER_TEMP/container.env"
+        docker run -d --name candidate -p "$PORT:$PORT" --env-file "$RUNNER_TEMP/container.env" -e "PORT=$PORT" component:candidate
+    - uses: $/cd/core/check-health
+      with:
+        url: http://localhost:${{ inputs.port }}
+        paths: ${{ inputs.health-paths }}
+    - name: Container logs
+      if: failure()
+      shell: bash
+      run: docker logs candidate || true
+    - uses: $/ci/core/setup-trivy
+      if: ${{ !cancelled() }}
+    - name: Image vulnerabilities
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        SEVERITY: ${{ inputs.severity }}
+      run: trivy image --scanners vuln --severity "$SEVERITY" --ignore-unfixed --exit-code 1 component:candidate

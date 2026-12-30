@@ -1,0 +1,38 @@
+name: Package
+description: Packs the source once, as the artifact "<name>-<commit>" that later stages consume
+
+inputs:
+  name:
+    description: Name of the component
+    required: true
+  paths:
+    description: Files and folders to pack, relative to working-directory
+    required: true
+  working-directory:
+    description: Folder of the component
+    default: .
+  retention-days:
+    description: Days to keep packages built from a push. Others are kept for 3
+    default: "90"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Pack the source
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PATHS: ${{ inputs.paths }}
+      run: |
+        read -r -d '' -a paths <<< "$PATHS" || true
+        git archive --format=tar HEAD "${paths[@]}" | gzip -n > "$RUNNER_TEMP/package.tar.gz"
+        echo "Package: \`$(sha256sum < "$RUNNER_TEMP/package.tar.gz" | cut -d ' ' -f 1)\`" >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}-${{ github.sha }}
+        path: ${{ runner.temp }}/package.tar.gz
+        if-no-files-found: error
+        retention-days: ${{ github.event_name == 'push' && inputs.retention-days || 3 }}

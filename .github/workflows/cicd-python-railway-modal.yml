@@ -1,0 +1,180 @@
+name: CI/CD Python, Railway and Modal
+
+# Build on every event, then staging on pushes. Production calls cd-railway-modal.yml.
+# The caller must grant "actions: read" and "contents: read".
+on:
+  workflow_call:
+    inputs:
+      package-name:
+        description: Name of the component
+        type: string
+        required: true
+      package-paths:
+        description: Files and folders to pack, relative to working-directory
+        type: string
+        required: true
+      working-directory:
+        description: Folder that holds pyproject.toml, uv.lock and the Dockerfile
+        type: string
+        default: .
+      severity:
+        description: Trivy severities that fail the build
+        type: string
+        default: HIGH,CRITICAL
+      sync-args:
+        description: Extra arguments for "uv sync --frozen", such as dependency groups
+        type: string
+        default: ""
+      test-suites:
+        description: JSON list of suites that run in parallel, each with a name and pytest args
+        type: string
+        default: '[{"name": "all", "args": ""}]'
+      test-env:
+        description: Non-secret environment variables for the tests, one KEY=VALUE per line
+        type: string
+        default: ""
+      security-paths:
+        description: Paths checked with the Ruff security rules. Empty skips the check
+        type: string
+        default: src
+      security-args:
+        description: Extra Ruff arguments for the security check, such as ignores
+        type: string
+        default: ""
+      port:
+        description: Port the container listens on
+        type: number
+        default: 8080
+      container-env:
+        description: Non-secret environment variables for the container, one KEY=VALUE per line
+        type: string
+        default: ""
+      health-paths:
+        description: Paths that must answer successfully, separated by spaces or lines
+        type: string
+        default: /
+      deploy-staging:
+        description: Deploy pushes to staging
+        type: boolean
+        default: true
+      staging-url:
+        description: Address of the staging web, without a trailing slash
+        type: string
+        default: ""
+      railway-service:
+        description: Railway service name
+        type: string
+        default: ""
+      modal-environment:
+        description: Modal environment used for staging
+        type: string
+        default: staging
+      modal-entrypoint:
+        description: Python file that defines the Modal app
+        type: string
+        default: ""
+      modal-extra-packages:
+        description: Packages the entrypoint imports, pinned and separated by commas
+        type: string
+        default: ""
+    # Optional here so that builds without staging can run. The deployment checks them.
+    secrets:
+      RAILWAY_TOKEN:
+        description: Token of the Railway staging environment
+        required: false
+      MODAL_TOKEN_ID:
+        required: false
+      MODAL_TOKEN_SECRET:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: Security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: $/ci/core/security
+        with:
+          severity: ${{ inputs.severity }}
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: $/ci/python/lint
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          security-paths: ${{ inputs.security-paths }}
+          security-args: ${{ inputs.security-args }}
+
+  test:
+    name: Test (${{ matrix.suite.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.test-suites) }}
+    steps:
+      - uses: $/ci/python/test
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          sync-args: ${{ inputs.sync-args }}
+          pytest-args: ${{ matrix.suite.args }}
+          env: ${{ inputs.test-env }}
+
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: $/ci/core/package
+        with:
+          name: ${{ inputs.package-name }}
+          paths: ${{ inputs.package-paths }}
+          working-directory: ${{ inputs.working-directory }}
+
+  image:
+    name: Image
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+    steps:
+      - uses: $/ci/docker
+        with:
+          package-name: ${{ inputs.package-name }}
+          health-paths: ${{ inputs.health-paths }}
+          port: ${{ inputs.port }}
+          env: ${{ inputs.container-env }}
+          severity: ${{ inputs.severity }}
+
+  staging:
+    name: Staging
+    needs: [security, lint, test, image]
+    if: github.event_name == 'push' && inputs.deploy-staging
+    permissions:
+      actions: read
+    concurrency:
+      group: staging
+      cancel-in-progress: false
+    uses: $/.github/workflows/cd-railway-modal.yml
+    with:
+      package-name: ${{ inputs.package-name }}
+      commit: ${{ github.sha }}
+      run-id: ${{ github.run_id }}
+      url: ${{ inputs.staging-url }}
+      health-paths: ${{ inputs.health-paths }}
+      railway-service: ${{ inputs.railway-service }}
+      modal-environment: ${{ inputs.modal-environment }}
+      modal-entrypoint: ${{ inputs.modal-entrypoint }}
+      modal-extra-packages: ${{ inputs.modal-extra-packages }}
+    secrets:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}

@@ -1,0 +1,30 @@
+name: Fetch package
+description: Downloads a package and unpacks it into ./package. The job needs "actions - read"
+
+inputs:
+  name:
+    description: Name given to ci/core/package
+    required: true
+  commit:
+    description: Commit the package was built from
+    required: true
+  run-id:
+    description: Run that holds the package
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.name }}-${{ inputs.commit }}
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/download
+    - shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        mkdir package
+        tar -xzf "$RUNNER_TEMP/download/package.tar.gz" -C package
+        echo "Commit: \`$COMMIT\`" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,46 @@
+name: Python tests
+description: Pytest for components managed with uv
+
+inputs:
+  working-directory:
+    description: Folder that holds pyproject.toml and uv.lock
+    default: .
+  sync-args:
+    description: Extra arguments for "uv sync --frozen", such as dependency groups
+    default: ""
+  pytest-args:
+    description: Arguments for pytest
+    default: ""
+  env:
+    description: Non-secret environment variables for the tests, one KEY=VALUE per line
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: 0.14.0
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ARGS: ${{ inputs.sync-args }}
+      run: |
+        read -r -d '' -a args <<< "$ARGS" || true
+        uv sync --frozen "${args[@]}"
+    - name: Pytest
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ARGS: ${{ inputs.pytest-args }}
+        TEST_ENV: ${{ inputs.env }}
+      run: |
+        read -r -d '' -a args <<< "$ARGS" || true
+        while IFS= read -r line; do
+          [ -z "$line" ] || export "${line?}"
+        done <<< "$TEST_ENV"
+        uv run --no-sync pytest "${args[@]}"
